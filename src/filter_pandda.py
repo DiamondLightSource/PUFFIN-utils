@@ -46,6 +46,7 @@ class Distances():
         merge = pd.merge(filtered_events, filtered_pdb, on="dtag", how= "right")
         merge["l2_distance"] = merge.apply(lambda x: math.dist([x["x"], x["y"], x["z"]],[x["x_coord"], x["y_coord"], x["z_coord"]]), 1)
         return merge
+        
     
     def get_event_distances(self, event_dataframe, residue_list, distance):
         """
@@ -68,13 +69,35 @@ class Distances():
             event_distances = pd.concat([event_distances, temp_df])
 
         filtered_events = event_distances.loc[event_distances["l2_distance"] <= distance]
+        
+        list_columns = ["l2_distance", "residue_name", "residue_number"]
+        filtered_events = filtered_events.groupby(["dtag", "event_idx"]).agg({
+            column: (list if column in list_columns else "first")
+                for column in filtered_events.columns if column not in ["dtag", "event_idx"]
+        }).reset_index()
+        # filtered_events["residues"] = filtered_events.groupby(["dtag", "event_idx"]).agg({"residue_name": list}).reset_index()
+        # filtered_events["residues_no."] = filtered_events.groupby(["dtag", "event_idx"]).agg({"residue_number": list}).reset_index()
         filtered_events = filtered_events.drop(["record_name", "atom_number", "blank_1", "atom_name", 
                                               "alt_loc", "blank_2", "chain_id", "insertion", "blank_3", "x_coord", 
                                               "y_coord", "z_coord", "occupancy", "b_factor", "blank_4", "segment_id", 
                                               "element_symbol", "charge", "line_idx"], axis = 1)
         return filtered_events
 
-
+# dtag	
+#             event_idx	
+#             bdc	
+#             cluster_size	
+#             global_correlation_to_average_map	
+#             global_correlation_to_mean_map	
+#             local_correlation_to_average_map	
+#             local_correlation_to_mean_map	
+#             site_idx	
+#             x	
+#             y	
+#             z	
+#             z_mean	
+#             z_peak	
+#             hit_in_site_probability	applied_b_factor_scaling	high_resolution	low_resolution	r_free	r_work	analysed_resolution	map_uncertainty	analysed	interesting	exclude_from_z_map_analysis	exclude_from_characterisation	1-BDC	build_score	residue_name	residue_number	l2_distance
 
 class Build_score():
     def __init__(self, pandda_path):
