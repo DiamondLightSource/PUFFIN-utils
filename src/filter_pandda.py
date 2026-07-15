@@ -83,21 +83,7 @@ class Distances():
                                               "element_symbol", "charge", "line_idx"], axis = 1)
         return filtered_events
 
-# dtag	
-#             event_idx	
-#             bdc	
-#             cluster_size	
-#             global_correlation_to_average_map	
-#             global_correlation_to_mean_map	
-#             local_correlation_to_average_map	
-#             local_correlation_to_mean_map	
-#             site_idx	
-#             x	
-#             y	
-#             z	
-#             z_mean	
-#             z_peak	
-#             hit_in_site_probability	applied_b_factor_scaling	high_resolution	low_resolution	r_free	r_work	analysed_resolution	map_uncertainty	analysed	interesting	exclude_from_z_map_analysis	exclude_from_characterisation	1-BDC	build_score	residue_name	residue_number	l2_distance
+
 
 class Build_score():
     def __init__(self, pandda_path):
