@@ -6,6 +6,7 @@ import os
 import yaml
 import numpy as np
 import datetime
+import logging
 
 
 class Distances():
@@ -71,13 +72,14 @@ class Distances():
 
         filtered_events = event_distances.loc[event_distances["l2_distance"] <= distance]
         
-        list_columns = ["l2_distance", "residue_name", "residue_number"]
+        list_columns = ["l2_distance", "residue_name", "residue_number", "alt_loc"]
+        filtered_events.to_csv(f"{self.pandda_path}/analyses/erin_script_test_interim_events.csv")
         filtered_events = filtered_events.groupby(["dtag", "event_idx"]).agg({
             column: (list if column in list_columns else "first")
                 for column in filtered_events.columns if column not in ["dtag", "event_idx"]
         }).reset_index()
         filtered_events = filtered_events.drop(["record_name", "atom_number", "blank_1", "atom_name", 
-                                              "alt_loc", "blank_2", "chain_id", "insertion", "blank_3", "x_coord", 
+                                              "blank_2", "chain_id", "insertion", "blank_3", "x_coord", 
                                               "y_coord", "z_coord", "occupancy", "b_factor", "blank_4", "segment_id", 
                                               "element_symbol", "charge", "line_idx"], axis = 1)
         return filtered_events
@@ -149,47 +151,67 @@ def main():
     build_score = args.build_score
     sort_method = args.sort
 
+    args_info = {
+        "pandda_path": pandda_path
+    }
+
     events_dataframe = pd.read_csv(os.path.join(pandda_path, "analyses/pandda_analyse_events.csv"))
+
     build = Build_score(pandda_path)
     events_dataframe = build.add_build_scores(events_dataframe)
-    
-
-    if residue_nums:
-        distances = Distances(pandda_path)
-        events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance)
 
 
     if event_score:
+        args_info["event_score"] = event_score
         events_dataframe = events_dataframe.loc[events_dataframe["z_peak"] >= event_score]
     
 
     if build_score:
+        args_info["build_score"] = build_score
         events_dataframe = events_dataframe.loc[events_dataframe["build_score"] >= build_score]
+
+
+    if residue_nums:
+        args_info["residues"] = residue_nums
+        args_info["distance"] = f"{distance} Angstroms"
+        distances = Distances(pandda_path)
+        events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance)
 
 
     events_dataframe = events_dataframe.drop(["Unnamed: 0"], axis = 1)
 
+    if sort_method:
+        args_info["sort_method"] = sort_method
+    
     if sort_method == "event_score":
         events_dataframe = events_dataframe.sort_values(by=["site_idx", "z_peak"], ascending= [True, False])
     elif sort_method == "build_score":
         events_dataframe = events_dataframe.sort_values(by=["site_idx", "build_score"], ascending= [True, False])
 
     
-    # Create symlinked pandda directory
-    x = datetime.datetime.now()
-    new_dir = f"{pandda_path}/filtered_pandda_results_{x.strftime("%Y%m(%b)%d_%H%M%S")}"
-    os.makedirs(new_dir)
-
-    os.symlink(f"{pandda_path}/builds", f"{new_dir}/builds", target_is_directory=True)
-    os.symlink(f"{pandda_path}/processed_datasets", f"{new_dir}/processed_datasets", target_is_directory=True)
-    os.symlink(f"{pandda_path}/input.yaml", f"{new_dir}/input.yaml", target_is_directory=False)
-    os.makedirs(f"{new_dir}/analyses")
-    
     # Filter sites csv
     sites_dataframe = pd.read_csv(os.path.join(pandda_path, "analyses/pandda_analyse_sites.csv"))
     filtered_site_list = events_dataframe["site_idx"].tolist()
     sites_dataframe = sites_dataframe.loc[sites_dataframe["site_idx"].isin(filtered_site_list)]
     sites_dataframe = sites_dataframe.drop(["Unnamed: 0"], axis = 1)
+
+
+    # Create symlinked pandda directory
+    x = datetime.datetime.now()
+    new_dir = f"{pandda_path}/filtered_pandda_results_{x.strftime("%Y%m%d_%H%M%S")}"
+    os.makedirs(new_dir)
+
+    with open(os.path.join(new_dir, 'filtering_paramters.yaml'), 'w') as f:
+        yaml.dump(args_info, f)
+
+    if os.path.exists(f"{pandda_path}/builds"):
+        os.symlink(f"{pandda_path}/builds", f"{new_dir}/builds", target_is_directory=True)
+    else:
+        logging.info(f"Build directory not detected in {pandda_path}")
+    os.symlink(f"{pandda_path}/processed_datasets", f"{new_dir}/processed_datasets", target_is_directory=True)
+    os.symlink(f"{pandda_path}/input.yaml", f"{new_dir}/input.yaml", target_is_directory=False)
+    os.makedirs(f"{new_dir}/analyses")
+
     events_dataframe.to_csv(os.path.join(new_dir, "analyses/pandda_analyse_events.csv"), index= False)
     sites_dataframe.to_csv(os.path.join(new_dir, "analyses/pandda_analyse_sites.csv"))
 
