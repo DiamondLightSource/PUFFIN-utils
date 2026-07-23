@@ -134,12 +134,12 @@ class Build_score():
 def main():
     parser = argparse.ArgumentParser(description='Filter PanDDA2 events based distance to site of interest and/or event score')
 
-    parser.add_argument('-pandda_path', help='Path to PanDDA2 directory')
-    parser.add_argument('-residue_nums', nargs='+', type= int, help='Residue numbers of interest. Provide a space separated list.')
-    parser.add_argument('-distance', type= int, default= 10, help='Distance from residues of interest, default: 10 Angstrom')
-    parser.add_argument('-event_score', type= float, help='Threshold for event score as a decimal')
-    parser.add_argument('-build_score', type= float, help='Threshold for build score as a decimal')
-    parser.add_argument('-sort', type= str, choices= ["event_score", "build_score"], help='Threshold for build score, either event_score or build_score')
+    parser.add_argument('--pandda_path', help='Path to PanDDA2 directory')
+    parser.add_argument('--residue_nums', nargs='+', type= int, help='Residue numbers of interest. Provide a space separated list.')
+    parser.add_argument('--distance', type= int, default= 10, help='Distance from residues of interest, default: 10 Angstrom')
+    parser.add_argument('--event_score', type= float, help='Threshold for event score as a decimal')
+    parser.add_argument('--build_score', type= float, help='Threshold for build score as a decimal')
+    parser.add_argument('--sort', type= str, choices= ["event_score", "build_score"], help='Threshold for build score, either event_score or build_score')
 
 
     args = parser.parse_args()
@@ -211,6 +211,7 @@ def main():
     os.symlink(f"{pandda_path}/processed_datasets", f"{new_dir}/processed_datasets", target_is_directory=True)
     os.symlink(f"{pandda_path}/input.yaml", f"{new_dir}/input.yaml", target_is_directory=False)
     os.makedirs(f"{new_dir}/analyses")
+    os.makedirs(f"{new_dir}/analyses/html_summaries")
 
     events_dataframe.to_csv(os.path.join(new_dir, "analyses/pandda_analyse_events.csv"), index= False)
     sites_dataframe.to_csv(os.path.join(new_dir, "analyses/pandda_analyse_sites.csv"))
