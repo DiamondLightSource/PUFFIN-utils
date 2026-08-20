@@ -50,7 +50,7 @@ class Distances():
         return merge
         
     
-    def get_event_distances(self, event_dataframe, residue_list, distance):
+    def get_event_distances(self, event_dataframe, residue_list, distance, chains=[]):
         """
         Calculates l2 distances between events and residues of interest and filters for those 
         within a user provided distance for all events in the event_dataframe. Returns a dataframe 
@@ -72,14 +72,17 @@ class Distances():
 
         filtered_events = event_distances.loc[event_distances["l2_distance"] <= distance]
         
-        list_columns = ["l2_distance", "residue_name", "residue_number", "alt_loc"]
+        if chains:
+            filtered_events = filtered_events.loc[filtered_events["chain_id"].isin(chains)]
+
+        list_columns = ["l2_distance", "residue_name", "residue_number", "alt_loc", "chain_id"]
         filtered_events.to_csv(f"{self.pandda_path}/analyses/erin_script_test_interim_events.csv")
         filtered_events = filtered_events.groupby(["dtag", "event_idx"]).agg({
             column: (list if column in list_columns else "first")
                 for column in filtered_events.columns if column not in ["dtag", "event_idx"]
         }).reset_index()
         filtered_events = filtered_events.drop(["record_name", "atom_number", "blank_1", "atom_name", 
-                                              "blank_2", "chain_id", "insertion", "blank_3", "x_coord", 
+                                              "blank_2", "insertion", "blank_3", "x_coord", 
                                               "y_coord", "z_coord", "occupancy", "b_factor", "blank_4", "segment_id", 
                                               "element_symbol", "charge", "line_idx"], axis = 1)
         return filtered_events
@@ -92,7 +95,7 @@ class Build_score():
     
     def get_build_scores(self, dtag):
         """
-        Retrieves build scores from events.yaml. Returns dataframe of buildscore
+        Retrieves build and event scores from events.yaml. Returns dataframe of buildscore
         
         Parameters:
             dtag (str): dataset identifier
@@ -104,14 +107,14 @@ class Build_score():
             processed_data = yaml.full_load(f)
         build_score = []
         for key in processed_data.keys():
-            d1 = {"event_idx": key, "build_score": processed_data[key]["Build"]["Build Score"], "dtag": dtag}
+            d1 = {"event_idx": key, "build_score": processed_data[key]["Build"]["Build Score"], "event_score": processed_data[key]["Score"], "dtag": dtag}
             build_score.append(d1)
         build_score_df = pd.DataFrame(build_score)
         return build_score_df
     
     def add_build_scores(self, events_dataframe):
         """
-        Adds build scores to the events_dataframe. Returns dataframe of events with build scores appended.
+        Adds build and event scores to the events_dataframe. Returns dataframe of events with build scores appended.
 
         Parameters:
             events_dataframe (dataframe): dataframe of pandda events
@@ -139,7 +142,12 @@ def main():
     parser.add_argument('--distance', type= int, default= 10, help='Distance from residues of interest, default: 10 Angstrom')
     parser.add_argument('--event_score', type= float, help='Threshold for event score as a decimal')
     parser.add_argument('--build_score', type= float, help='Threshold for build score as a decimal')
-    parser.add_argument('--sort', type= str, choices= ["event_score", "build_score"], help='Threshold for build score, either event_score or build_score')
+    parser.add_argument('--sort', type= str, choices= ["event_score", "build_score", "dtag"], help='Threshold for build score, either event_score or build_score')
+    parser.add_argument('--dtags', nargs='+', type=str, help='List of datasets to filter on')
+    parser.add_argument('--chains', nargs='+', type=str, help='List of chains to filter residues by')
+    parser.add_argument('--exclude', action="store_true")
+    # TODO: Make an option to provide a yaml of dataset: event_id so can provide more specific filtering if needed
+
 
 
     args = parser.parse_args()
@@ -150,32 +158,54 @@ def main():
     event_score = args.event_score
     build_score = args.build_score
     sort_method = args.sort
+    dtag_list = args.dtags
+    chains = args.chains
+    exclude = args.exclude
 
     args_info = {
         "pandda_path": pandda_path
     }
+
+    if exclude:
+        args_info["Exclude"] = exclude
 
     events_dataframe = pd.read_csv(os.path.join(pandda_path, "analyses/pandda_analyse_events.csv"))
 
     build = Build_score(pandda_path)
     events_dataframe = build.add_build_scores(events_dataframe)
 
+    if dtag_list:
+        args_info["dtags"] = dtag_list
+        if exclude:
+            events_dataframe = events_dataframe.loc[~events_dataframe["dtag"].isin(dtag_list)]
+        else:
+            events_dataframe = events_dataframe.loc[events_dataframe["dtag"].isin(dtag_list)]
+
 
     if event_score:
         args_info["event_score"] = event_score
-        events_dataframe = events_dataframe.loc[events_dataframe["z_peak"] >= event_score]
+        if exclude:
+            events_dataframe = events_dataframe.loc[events_dataframe["event_score"] < event_score]
+        else:
+            events_dataframe = events_dataframe.loc[events_dataframe["event_score"] >= event_score]
     
 
     if build_score:
         args_info["build_score"] = build_score
-        events_dataframe = events_dataframe.loc[events_dataframe["build_score"] >= build_score]
+        if exclude:
+            events_dataframe = events_dataframe.loc[events_dataframe["build_score"] < build_score]
+        else:
+            events_dataframe = events_dataframe.loc[events_dataframe["build_score"] >= build_score]
 
 
     if residue_nums:
         args_info["residues"] = residue_nums
         args_info["distance"] = f"{distance} Angstroms"
         distances = Distances(pandda_path)
-        events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance)
+        if chains:
+            events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance, chains)
+        else:
+            events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance)
 
 
     events_dataframe = events_dataframe.drop(["Unnamed: 0"], axis = 1)
@@ -184,10 +214,11 @@ def main():
         args_info["sort_method"] = sort_method
     
     if sort_method == "event_score":
-        events_dataframe = events_dataframe.sort_values(by=["site_idx", "z_peak"], ascending= [True, False])
+        events_dataframe = events_dataframe.sort_values(by=["site_idx", "event_score"], ascending= [True, False])
     elif sort_method == "build_score":
         events_dataframe = events_dataframe.sort_values(by=["site_idx", "build_score"], ascending= [True, False])
-
+    elif sort_method == "dtag":
+        events_dataframe = events_dataframe.sort_values(by=["dtag", "event_idx"], ascending=[True, True])
     
     # Filter sites csv
     sites_dataframe = pd.read_csv(os.path.join(pandda_path, "analyses/pandda_analyse_sites.csv"))
