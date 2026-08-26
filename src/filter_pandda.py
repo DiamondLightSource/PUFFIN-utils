@@ -145,7 +145,7 @@ def main():
     parser.add_argument('--sort', type= str, choices= ["event_score", "build_score", "dtag"], help='Threshold for build score, either event_score or build_score')
     parser.add_argument('--dtags', nargs='+', type=str, help='List of datasets to filter on')
     parser.add_argument('--chains', nargs='+', type=str, help='List of chains to filter residues by')
-    parser.add_argument('--exclude', action="store_true")
+    parser.add_argument('--exclude', action="store_true", help='Excludes events meeting filtering criteria')
     # TODO: Make an option to provide a yaml of dataset: event_id so can provide more specific filtering if needed
 
 
@@ -202,10 +202,19 @@ def main():
         args_info["residues"] = residue_nums
         args_info["distance"] = f"{distance} Angstroms"
         distances = Distances(pandda_path)
-        if chains:
-            events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance, chains)
+        if exclude:
+            if chains:
+                exclude_df = distances.get_event_distances(events_dataframe, residue_nums, distance, chains)
+            else:
+                exclude_df = distances.get_event_distances(events_dataframe, residue_nums, distance)
+            events_dataframe = pd.merge(events_dataframe, exclude_df, how='left', indicator=True)
+            events_dataframe = events_dataframe.loc[events_dataframe["_merge"] == "left_only"]
+            events_dataframe = events_dataframe.drop(["alt_loc", "residue_name", "chain_id", "residue_number", "l2_distance", "_merge"], axis = 1)
         else:
-            events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance)
+            if chains:
+                events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance, chains)
+            else:
+                events_dataframe = distances.get_event_distances(events_dataframe, residue_nums, distance)
 
 
     events_dataframe = events_dataframe.drop(["Unnamed: 0"], axis = 1)
