@@ -33,6 +33,7 @@ class Thumbnails():
     
     def get_pandda_files(self):
         self.mtz = os.path.join(self.dataset_path, f"{self.dtag}-pandda-input.mtz")
+        self.pdb = os.path.join(self.dataset_path, f"{self.dtag}-pandda-input.pdb")
         try:
             self.ligand_dict = [f.path for f in os.scandir(os.path.join(self.dataset_path, "compound")) 
             if ".cif" in f.name][0]
@@ -65,6 +66,8 @@ class Thumbnails():
         imol_enc = chapi.get_imol_enc_any()
         ligand = chapi.read_coordinates(ligand_path)
         chapi.import_cif_dictionary(self.ligand_dict, imol_enc)
+        mol = chapi.read_coordinates(self.pdb)
+
 
         try:
             event_map = [value for value in self.events_files[event_id] if "BDC" in value and ".mtz" in value][0]
@@ -96,13 +99,22 @@ class Thumbnails():
         imol_fofc_copy_str = str(imol_fofc_copy)
 
 
+        combined_mol = chapi.merge_molecules(mol, ligand_str)
+
         print({"ligand_str" : str(ligand),
         "imol_event_map_str" : str(imol_event_map),
         "imol_mtz_str" : str(imol_mtz),
         "imol_fofc_str" : str(imol_fofc),
-        "imol_fofc_copy_str" : str(imol_fofc_copy)})
+        "imol_fofc_copy_str" : str(imol_fofc_copy), 
+        "mol": str(mol),
+        "combined_mol": str(combined_mol)})
+        for item in combined_mol:
+            print(item)
 
         ligand_cid = self._get_ligand_cid(ligand_path)
+        # svg_string = chapi.get_svg_for_2d_ligand_environment_view(combined_mol[0], ligand_cid, add_key = True)
+        # with open(f"{self.thumbnail_path}/flev.svg", "w") as f:
+        #     f.write(svg_string)
         evv_js = chapi.get_eigenvectors_and_eigenvalues(ligand, ligand_cid)
         evv = json.loads(evv_js)
 
