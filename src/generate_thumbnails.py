@@ -71,11 +71,14 @@ class Thumbnails():
 
         try:
             event_map = [value for value in self.events_files[event_id] if "BDC" in value and ".mtz" in value][0]
+            print(event_map)
             imol_event_map = chapi.read_mtz(event_map, "FWT", "PHWT", "", False, False)
         except IndexError:
             event_map = [value for value in self.events_files[event_id] if "BDC" in value and ".ccp4" in value][0]
+            print(event_map)
             imol_event_map = chapi.read_ccp4_map(event_map, is_a_difference_map=False)
-                
+
+        print(self.mtz)
         try: #Need to add better testing for headers
             print("entering try for imol_mtz")
             imol_mtz = chapi.read_mtz(self.mtz, "2FOFCWT", "PH2FOFCWT", "", False, False)
@@ -212,7 +215,7 @@ class Thumbnails():
             "mtz" : {"map_render": mtz_render_info, "name": f"{self.thumbnail_path}/mtz/{self.dtag}_mtz"}
         }
 
-
+        
         os.makedirs(self.thumbnail_path, exist_ok=True)
         movies = ["eventmap", "fofc", "overlay_eventmap_fofc", "mtz"]
         for movie in movies:
@@ -232,6 +235,38 @@ class Thumbnails():
                 chapi.ray_trace_image(render_json)
 
 
+        contour_steps = np.concatenate([
+            np.arange(0.4, 3.01, 0.2),
+            np.arange(3.0, 0.39, -0.2)
+        ])
+
+        contour_steps = np.round(contour_steps, 1)
+        theta = math.radians(amp_deg) * math.sin(2.0 * math.pi * 0 / N)
+        ct = math.cos(theta)
+        st = math.sin(theta)
+        d = [e0[k]*ct + e1xe0[k]*st for k in range(3)]        # rotate e0 about up=e1
+        pos = [C[k] - d[k] * dist for k in range(3)]
+        # event and mtz map contouring movie
+        for map_name in ["event_map", "mtz"]:
+            render_info["molecules"] = to_render[map_name]["map_render"]
+            render_info["camera"] = {"position": pos, "direction": d, "up": e1, "height": ortho_h}
+            for i in range(len(contour_steps)):
+                print(f"map name: {map_name}")
+                print(f"sigma: {contour_steps[i]}")
+                if map_name == "event_map":
+                    event_render_info[imol_event_map_str]["map_contour_level"] = contour_steps[i] * rmsd_map / (1 - self.events_yaml[event_id]["Build"]["BDC"])
+                    print(f"contour level: {event_render_info[imol_event_map_str]["map_contour_level"]}")
+                else:
+                    mtz_render_info[imol_mtz_str]["map_contour_level"] = contour_steps[i] * chapi.get_map_rmsd_approx(imol_mtz)
+                    print(f"contour level: {mtz_render_info[imol_mtz_str]["map_contour_level"]}")
+                render_info["output_file_stub"] = f"{to_render[map_name]["name"]}_contour_{i:04d}"
+                render_json = json.dumps(render_info)
+                chapi.ray_trace_image(render_json)
+
+
+
+
+
         molecules = [ligand, imol_event_map, imol_mtz, imol_fofc, imol_fofc_copy]
         for molecule in molecules:
             chapi.close_molecule(molecule)
@@ -244,7 +279,7 @@ class Thumbnails():
         for movie in movies:
             print(movie)
             filenames = sorted([f.name for f in os.scandir(f"{self.thumbnail_path}/{movie}") if f.is_file() 
-                        and movie in f.name and os.path.splitext(f.path)[1] == '.png'])
+                        and movie in f.name and "ligand_rock" in f.name and os.path.splitext(f.path)[1] == '.png'])
             with Image() as wand:
                 for image in filenames:
                     with Image(filename=f"{self.thumbnail_path}/{movie}/{image}") as frame:
@@ -254,6 +289,17 @@ class Thumbnails():
                     wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_event_{event_id}.gif")
 
             os.rename(f"{self.thumbnail_path}/{movie}/{self.dtag}_{movie}_ligand_rock_0000.png", f"{self.thumbnail_path}/event_{event_id}/{self.dtag}_{movie}_event_{event_id}.png")
+            if movie == "eventmap" or movie == "mtz":
+                filenames = sorted([f.name for f in os.scandir(f"{self.thumbnail_path}/{movie}") if f.is_file() 
+                    and movie in f.name and "contour" in f.name and os.path.splitext(f.path)[1] == '.png'])
+                with Image() as wand:
+                    for image in filenames:
+                        with Image(filename=f"{self.thumbnail_path}/{movie}/{image}") as frame:
+                            wand.sequence.append(frame)
+                            # frame.delay(0.5)
+                        wand.type = "optimize"
+                        wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_contour_event_{event_id}.gif")
+
             shutil.rmtree(f"{self.thumbnail_path}/{movie}")
 
 
