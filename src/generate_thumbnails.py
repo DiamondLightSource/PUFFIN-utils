@@ -126,7 +126,7 @@ class Thumbnails():
         fofc_contour = 3 * chapi.get_map_rmsd_approx(imol_fofc)
 
 
-        N = 60
+        N = 80
         imol_lig = chapi.copy_fragment_using_cid(ligand, ligand_cid)
         # imol_lig = chapi.copy_fragment_using_cid(imol, ligand_cid)
         # imol_masked = chapi.mask_map_by_atom_selection(imol_lig, imol_map, "//", atom_mask_radius, True)
@@ -135,7 +135,7 @@ class Thumbnails():
         map_radius = 10 * math.sqrt(largest_ev) / 27.0
         map_diameter = chapi.get_molecule_diameter(ligand)
         # map_diameter = 2 * map_radius
-        amp_deg = 15.0
+        amp_deg = 50.0
         dist = 15
         ortho_h = map_diameter * 1.2
         C = [lig_centre.x(), lig_centre.y(), lig_centre.z()]
@@ -249,6 +249,7 @@ class Thumbnails():
                 for image in filenames:
                     with Image(filename=f"{self.thumbnail_path}/{movie}/{image}") as frame:
                         wand.sequence.append(frame)
+                        # frame.delay(0.5)
                     wand.type = "optimize"
                     wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_event_{event_id}.gif")
 
