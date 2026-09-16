@@ -8,6 +8,8 @@ import math
 import numpy as np
 import os
 from wand.image import Image
+from wand.drawing import Drawing
+from wand.color import Color
 import shutil
 import gemmi
 import sys
@@ -50,10 +52,21 @@ class Thumbnails():
         residue = chain[0]
         return(f"//{chain.name}/{residue.seqid.num}")
 
+    
+    def get_cid_for_clashing_amino_acids(self, chapi, molecule, ligand_cid, distance):
+        nearby_list = chapi.get_residues_near_residue(molecule, ligand_cid, distance)
+        l1 = []
+        for residue in nearby_list:
+            l1.append(f"//{residue.chain_id}/{residue.res_no}")
+        return "||".join(l1)
+
     def generate_thumbnails(self, event_id):
         chapi = coot_headless_api.molecules_container_t(False)
-        chapi.set_max_number_of_threads(4)
+        # chapi.set_max_number_of_threads(4)
         chapi.ray_trace_init()
+
+        os.makedirs(self.thumbnail_path, exist_ok=True)
+        os.makedirs(f"{self.thumbnail_path}/event_{event_id}", exist_ok=True)
 
         try:
             ligand_path = [value for value in self.events_files[event_id] if "autobuild" in value][0]
@@ -115,9 +128,42 @@ class Thumbnails():
             print(item)
 
         ligand_cid = self._get_ligand_cid(ligand_path)
-        # svg_string = chapi.get_svg_for_2d_ligand_environment_view(combined_mol[0], ligand_cid, add_key = True)
-        # with open(f"{self.thumbnail_path}/flev.svg", "w") as f:
-        #     f.write(svg_string)
+
+        # Identify clashes
+        amino_acids = [
+            "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", 
+            "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", 
+            "THR", "TRP", "TYR", "VAL", "SEC", "PYL", "ASX", "GLX", "UNK"
+        ]
+        clash = False
+        new_ligand_cid = f"//{combined_mol[1][0].spec.chain_id}/{combined_mol[1][0].spec.res_no}"
+        nearby_residue_cids = self.get_cid_for_clashing_amino_acids(chapi, mol, new_ligand_cid, 3)
+        if nearby_residue_cids:
+            clash = True
+            clash_mol = chapi.copy_fragment_using_cid(mol, f"{new_ligand_cid}||{nearby_residue_cids}")
+            clash_mol_str = str(clash_mol)
+            clash_centre = chapi.get_molecule_centre(clash_mol)
+            clash_coords = [clash_centre.x(), clash_centre.y(), clash_centre.z()]
+            clash_diameter = chapi.get_molecule_diameter(clash_mol)
+            clash_evv_js = chapi.get_eigenvectors_and_eigenvalues(clash_mol, "/")
+            print(f"clash_evv_js: {clash_evv_js}")
+            clash_evv = json.loads(clash_evv_js)
+            clash_largest_ev = max(clash_evv['eigenvalues'])
+            clash_map_radius = 11 * math.sqrt(clash_largest_ev) / 27.0
+
+
+
+        overlapping_residues = chapi.get_residues_near_residue(mol, new_ligand_cid, 1)
+        for residue in overlapping_residues:
+            residue_name = chapi.get_residue_name(mol, residue.chain_id, residue.res_no, residue.ins_code)
+            if residue_name not in amino_acids:
+                chapi.delete_residue_using_cid(mol, f"//{residue.chain_id}/{residue.res_no}")
+
+        svg_string = chapi.get_svg_for_2d_ligand_environment_view(mol, new_ligand_cid, add_key = True)
+        with open(f"{self.thumbnail_path}/event_{event_id}/flev.svg", "w") as f:
+            f.write(svg_string)
+
+
         evv_js = chapi.get_eigenvectors_and_eigenvalues(ligand, ligand_cid)
         evv = json.loads(evv_js)
 
@@ -135,7 +181,7 @@ class Thumbnails():
         # imol_masked = chapi.mask_map_by_atom_selection(imol_lig, imol_map, "//", atom_mask_radius, True)
         lig_centre = chapi.get_molecule_centre(imol_lig)
         largest_ev = max(evv['eigenvalues'])
-        map_radius = 10 * math.sqrt(largest_ev) / 27.0
+        map_radius = 11 * math.sqrt(largest_ev) / 27.0
         map_diameter = chapi.get_molecule_diameter(ligand)
         # map_diameter = 2 * map_radius
         amp_deg = 50.0
@@ -143,6 +189,7 @@ class Thumbnails():
         ortho_h = map_diameter * 1.2
         C = [lig_centre.x(), lig_centre.y(), lig_centre.z()]
         L = [0.5, -1.0, 0.8] #Light coded within coot
+
 
         # Orient the rock from the ligand eigenvectors (ascending eigenvalue):
         #   e0 = thinnest -> view direction, e1 = middle -> up (vertical),
@@ -160,8 +207,8 @@ class Thumbnails():
 
         # Rendering information
         render_info = {
-            "image_width": 1024,
-            "image_height": 1024,
+            "image_width": 500,
+            "image_height": 500,
             "n_accumulation_frames": 4,
             "centre": C
             }
@@ -181,6 +228,9 @@ class Thumbnails():
                 imol_event_map_str: {"style": "lines", "map_radius": map_radius,
                     "map_line_width": 0.01, "map_colour": [1, 0.65, 0],
                     "map_contour_level": contour_level},
+                imol_mtz_str: {"style": "lines", "map_radius": map_radius,
+                    "map_contour_level": mtz_contour,
+                    "map_line_width": 0.01, "map_colour": [0, 0, 1]},
                 imol_fofc_str: {"style": "lines", "map_radius": map_radius,
                     "map_contour_level": -fofc_contour,
                     "map_line_width": 0.01, "map_colour": [0.9, 0.2, 0.2]},
@@ -208,6 +258,7 @@ class Thumbnails():
                     "map_line_width": 0.01, "map_colour": [0, 0, 1]}
             }
 
+
         to_render = {
             "event_map" : {"map_render": event_render_info, "name": f"{self.thumbnail_path}/eventmap/{self.dtag}_eventmap"},
             "fofc" : {"map_render": fofc_render_info, "name": f"{self.thumbnail_path}/fofc/{self.dtag}_fofc"},
@@ -215,12 +266,39 @@ class Thumbnails():
             "mtz" : {"map_render": mtz_render_info, "name": f"{self.thumbnail_path}/mtz/{self.dtag}_mtz"}
         }
 
-        
-        os.makedirs(self.thumbnail_path, exist_ok=True)
         movies = ["eventmap", "fofc", "overlay_eventmap_fofc", "mtz"]
+
+        if clash:
+            clash_render_info = {
+                ligand_str : {"colour_mode": "COLOUR-BY-CHAIN-AND-DICTIONARY", 
+                            "bonds_width": 0.12, "atom_radius_to_bond_width_ratio": 1.3}, 
+                clash_mol_str : {"colour_mode": "COLOUR-BY-CHAIN-AND-DICTIONARY",
+                    "bonds_width": 0.10, "atom_radius_to_bond_width_ratio": 1.2},
+                imol_mtz_str: {"style": "lines", 
+                    "map_contour_level": mtz_contour, "map_radius": map_radius,
+                    "map_line_width": 0.01, "map_colour": [0, 0, 1]}
+            }
+
+            to_render["clash"] = {"map_render": clash_render_info, "name": f"{self.thumbnail_path}/clash/{self.dtag}_clash"}
+
+            movies.append("clash")
+
+
         for movie in movies:
             os.makedirs(f"{self.thumbnail_path}/{movie}", exist_ok= True)
         for map, data in to_render.items():
+            if map == "event_map":
+                mesh = chapi.get_map_contours_mesh(imol_event_map, C[0], C[1], C[2], map_radius, data["map_render"][imol_event_map_str]["map_contour_level"])
+                mesh_count = len(mesh.triangles)
+            elif map == "mtz":
+                mesh = chapi.get_map_contours_mesh(imol_mtz, C[0], C[1], C[2], map_radius, data["map_render"][imol_mtz_str]["map_contour_level"])
+                mesh_count = len(mesh.triangles)
+            elif map == "fofc":
+                mesh1 = chapi.get_map_contours_mesh(imol_fofc, C[0], C[1], C[2], map_radius, data["map_render"][imol_fofc_str]["map_contour_level"])
+                mesh2 = chapi.get_map_contours_mesh(imol_fofc_copy, C[0], C[1], C[2], map_radius, data["map_render"][imol_fofc_copy_str]["map_contour_level"])
+                mesh_count = len(mesh1.triangles) + len(mesh2.triangles)
+            else:
+                mesh_count = 500
             print(map)
             for i in range(N):
                 theta = math.radians(amp_deg) * math.sin(2.0 * math.pi * i / N)
@@ -230,17 +308,77 @@ class Thumbnails():
                 pos = [C[k] - d[k] * dist for k in range(3)]
                 render_info["molecules"] = data["map_render"]
                 render_info["output_file_stub"] = f"{data["name"]}_ligand_rock_{i:04d}"
+                if map == "clash":
+                    ortho_h = clash_diameter * 1.8
+                    # render_info["centre"] = clash_coords
+                else:
+                    ortho_h = map_diameter * 1.2
+                    # render_info["centre"] = C
                 render_info["camera"] = {"position": pos, "direction": d, "up": e1, "height": ortho_h}
                 render_json = json.dumps(render_info)
                 chapi.ray_trace_image(render_json)
+                if mesh_count < 500:
+                    print("##################################")
+                    print("entered triangles test")
+                    print(f"Number of triangles: {mesh_count}")
+                    mesh_count = 500
+                    break 
+                else:
+                    print("##################################")
+                    print("I failed triangle count!!!!!!!!!!!!!!!!!!!!!!!!!!!")
+                    print(f"Number of triangles: {mesh_count}")
+
 
 
         contour_steps = np.concatenate([
             np.arange(0.4, 3.01, 0.2),
             np.arange(3.0, 0.39, -0.2)
         ])
-
         contour_steps = np.round(contour_steps, 1)
+
+        # generate scale bar images
+        os.makedirs(f"{self.thumbnail_path}/scale_bar", exist_ok=True)
+        for step in contour_steps:
+            print(f"step: {step}")
+            with Image(width= 80, height= 500, background= "white") as image:
+
+                max_val = 3
+                value = step
+                proportion = value/max_val
+                top = 30
+                bottom = 490
+                dist = bottom - top
+                new_top = bottom - (proportion * dist)
+                print(f"proportion: {proportion}")
+                print(f"new_top: {new_top}")
+
+                left = 10
+                right = 20
+
+                ticks = [0, 1, 2, 3]
+                tick_length = 8
+                spacer = 5
+
+                with Drawing() as draw:
+                    draw.fill_color = Color("transparent")
+                    draw.stroke_color = Color("black")
+                    draw.rectangle(left, top, right, bottom)
+
+                    draw.fill_color = Color("black")
+                    draw.stroke_color = Color("transparent")
+                    draw.rectangle(left, new_top, right, bottom)
+
+                    for tick in ticks:
+                        tick_top = bottom - ((tick/max_val) * dist)
+                        draw.line((right, tick_top), (right + tick_length, tick_top))
+                        draw.font_size = 20
+                        draw.text((right + tick_length + spacer), int(tick_top), f"{tick} \u03C3")
+
+                    draw(image)
+
+                image.save(filename=f"{self.thumbnail_path}/scale_bar/scale_{step}.png")
+
+
         theta = math.radians(amp_deg) * math.sin(2.0 * math.pi * 0 / N)
         ct = math.cos(theta)
         st = math.sin(theta)
@@ -249,6 +387,8 @@ class Thumbnails():
         # event and mtz map contouring movie
         for map_name in ["event_map", "mtz"]:
             render_info["molecules"] = to_render[map_name]["map_render"]
+            ortho_h = map_diameter * 1.2
+            # render_info["centre"] = C
             render_info["camera"] = {"position": pos, "direction": d, "up": e1, "height": ortho_h}
             for i in range(len(contour_steps)):
                 print(f"map name: {map_name}")
@@ -263,6 +403,14 @@ class Thumbnails():
                 render_json = json.dumps(render_info)
                 chapi.ray_trace_image(render_json)
 
+                print(f"filename: {to_render[map_name]['name']}_contour_{i:04d}")
+                with Image(filename = f"{to_render[map_name]['name']}_contour_{i:04d}.png") as img1:
+                    with Image(filename = f"{self.thumbnail_path}/scale_bar/scale_{contour_steps[i]}.png") as img2:
+                        with img1 as combined:
+                            combined.sequence.append(img2)
+                            combined.smush()
+                            combined.save(filename = f"{to_render[map_name]["name"]}_contour_{i:04d}.png")
+
 
 
 
@@ -275,18 +423,18 @@ class Thumbnails():
 
 
         # Create GIF
-        os.makedirs(f"{self.thumbnail_path}/event_{event_id}", exist_ok=True)
         for movie in movies:
             print(movie)
             filenames = sorted([f.name for f in os.scandir(f"{self.thumbnail_path}/{movie}") if f.is_file() 
                         and movie in f.name and "ligand_rock" in f.name and os.path.splitext(f.path)[1] == '.png'])
-            with Image() as wand:
-                for image in filenames:
-                    with Image(filename=f"{self.thumbnail_path}/{movie}/{image}") as frame:
-                        wand.sequence.append(frame)
-                        # frame.delay(0.5)
-                    wand.type = "optimize"
-                    wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_event_{event_id}.gif")
+            if len(filenames) > 1:
+                with Image() as wand:
+                    for image in filenames:
+                        with Image(filename=f"{self.thumbnail_path}/{movie}/{image}") as frame:
+                            wand.sequence.append(frame)
+                            # frame.delay(0.5)
+                        wand.type = "optimize"
+                        wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_event_{event_id}.gif")
 
             os.rename(f"{self.thumbnail_path}/{movie}/{self.dtag}_{movie}_ligand_rock_0000.png", f"{self.thumbnail_path}/event_{event_id}/{self.dtag}_{movie}_event_{event_id}.png")
             if movie == "eventmap" or movie == "mtz":
@@ -301,6 +449,7 @@ class Thumbnails():
                         wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_contour_event_{event_id}.gif")
 
             shutil.rmtree(f"{self.thumbnail_path}/{movie}")
+        shutil.rmtree(f"{self.thumbnail_path}/scale_bar")
 
 
 

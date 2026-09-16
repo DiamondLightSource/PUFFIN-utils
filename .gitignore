@@ -224,4 +224,8 @@ __marimo__/
 data/
 
 # Other 
-src/scratch_pad.py
+src/scratch/
+thumbnail_test_dataset2/
+coot-backup/
+.snakemake/
+.vscode/
