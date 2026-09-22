@@ -10,14 +10,20 @@ import logging
 
 
 class Distances():
+    """Calculating distances of events from residues and filtering based on the distance."""
+
     def __init__(self, pandda_path):
+        """
+        Args:
+            pandda_path (str): path to PanDDA directory
+        """
         self.pandda_path = pandda_path
 
     def get_ca_coordinates(self, dtag):
         """
         Reads a PDB file and returns a pandas dataframe of the alpha carbons
         
-        Parameters:
+        Args:
             dtag (str): dataset identifier
         
         Returns:
@@ -34,7 +40,7 @@ class Distances():
         the residue list using the coordinates of the alpha carbons from the pandda-input pdb file.
         Returns a dataframe of events for the input dataset with calculated distances from residues of interest.
         
-        Parameters:
+        Args:
             event_dataframe (dataframe): dataframe of pandda events
             residue_list (list): list of residues to calculate distances for
             dtag (str): dataset identifier
@@ -56,7 +62,7 @@ class Distances():
         within a user provided distance for all events in the event_dataframe. Returns a dataframe 
         of filtered events.
 
-        Parameters:
+        Args:
             event_dataframe (dataframe): dataframe of pandda events
             residue_list (list): list of residues of interest
             distance (integer): distance in Angstroms
@@ -90,14 +96,20 @@ class Distances():
 
 
 class Build_score():
+    """Retrieving build scores and appending to the event data"""
+
     def __init__(self, pandda_path):
+        """
+        Args:
+            pandda_path (str): path to PanDDA directory
+        """
         self.pandda_path = pandda_path
     
     def get_build_scores(self, dtag):
         """
         Retrieves build and event scores from events.yaml. Returns dataframe of buildscore
         
-        Parameters:
+        Args:
             dtag (str): dataset identifier
         
         Returns:
@@ -116,7 +128,7 @@ class Build_score():
         """
         Adds build and event scores to the events_dataframe. Returns dataframe of events with build scores appended.
 
-        Parameters:
+        Args:
             events_dataframe (dataframe): dataframe of pandda events
         
         Returns:
@@ -135,16 +147,16 @@ class Build_score():
 
 
 def main():
-    parser = argparse.ArgumentParser(description='Filter PanDDA2 events based distance to site of interest and/or event score')
+    parser = argparse.ArgumentParser(description='Filter PanDDA2 events based on distance to site of interest and/or event score, build score, dtag (dataset id)')
 
     parser.add_argument('--pandda_path', help='Path to PanDDA2 directory')
-    parser.add_argument('--residue_nums', nargs='+', type= int, help='Residue numbers of interest. Provide a space separated list.')
+    parser.add_argument('--residue_nums', nargs='+', type= int, help='Residue numbers of interest. Provide a space separated list of residue numbers.')
     parser.add_argument('--distance', type= int, default= 10, help='Distance from residues of interest, default: 10 Angstrom')
     parser.add_argument('--event_score', type= float, help='Threshold for event score as a decimal')
     parser.add_argument('--build_score', type= float, help='Threshold for build score as a decimal')
-    parser.add_argument('--sort', type= str, choices= ["event_score", "build_score", "dtag"], help='Threshold for build score, either event_score or build_score')
-    parser.add_argument('--dtags', nargs='+', type=str, help='List of datasets to filter on')
-    parser.add_argument('--chains', nargs='+', type=str, help='List of chains to filter residues by')
+    parser.add_argument('--sort', type= str, choices= ["event_score", "build_score", "dtag"], help='Value to sort results by, either event_score, build_score or dtag (dataset id)')
+    parser.add_argument('--dtags', nargs='+', type=str, help='List of datasets to filter on. Provide a space separated list of dtags (dataset ids).')
+    parser.add_argument('--chains', nargs='+', type=str, help='List of chains to calculate residue distances. Provide a space separated list of chain ids.')
     parser.add_argument('--exclude', action="store_true", help='Excludes events meeting filtering criteria')
     # TODO: Make an option to provide a yaml of dataset: event_id so can provide more specific filtering if needed
 
