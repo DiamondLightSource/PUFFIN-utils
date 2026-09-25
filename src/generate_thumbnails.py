@@ -20,6 +20,11 @@ class Thumbnails():
         self.dtag = dtag
         self.dataset_path = os.path.join(pandda_path, "processed_datasets", dtag)
         self.thumbnail_path = os.path.join(self.dataset_path, "thumbnails")
+        self.amino_acids = [
+            "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", 
+            "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", 
+            "THR", "TRP", "TYR", "VAL", "SEC", "PYL", "ASX", "GLX", "UNK"
+        ]
     
     def _get_events_data(self):
         with open(os.path.join(self.dataset_path, "events.yaml")) as f:
@@ -53,14 +58,40 @@ class Thumbnails():
         return(f"//{chain.name}/{residue.seqid.num}")
 
     
-    def get_cid_for_clashing_amino_acids(self, chapi, molecule, ligand_cid, distance):
+    def get_cid_for_clashing_amino_acids(self, chapi, molecule, ligand_cid, distance, clash_test = False):
+        clash_status = False
         nearby_list = chapi.get_residues_near_residue(molecule, ligand_cid, distance)
         l1 = []
         for residue in nearby_list:
             l1.append(f"//{residue.chain_id}/{residue.res_no}")
-        return "||".join(l1)
+            residue_name = chapi.get_residue_name(molecule, residue.chain_id, residue.res_no, residue.ins_code)
+            if residue_name in self.amino_acids:
+                clash_status = True
+        if clash_test:
+            return clash_status
+        else:
+            return "||".join(l1)
 
     def generate_thumbnails(self, event_id):
+        data_info = {
+            "dtag": self.dtag,
+            "event_idx": event_id,
+            "clash_status": False,
+            "flev_thumbnail": None,
+            "eventmap_gif": None,
+            "eventmap_thumbnail": None,
+            "eventmap_contour_gif": None,
+            "fofc_thumbnail": None,
+            "fofc_gif": None,
+            "overlay_eventmap_fofc_gif": None,
+            "overlay_eventmap_fofc_thumbnail": None,
+            "mtz_gif": None,
+            "mtz_thumbnail": None,
+            "mtz_contour_gif": None,
+            "clash_gif": None,
+            "clash_thumbnail": None
+        }
+
         chapi = coot_headless_api.molecules_container_t(False)
         # chapi.set_max_number_of_threads(4)
         chapi.ray_trace_init()
@@ -130,39 +161,34 @@ class Thumbnails():
         ligand_cid = self._get_ligand_cid(ligand_path)
 
         # Identify clashes
-        amino_acids = [
-            "ALA", "ARG", "ASN", "ASP", "CYS", "GLN", "GLU", "GLY", 
-            "HIS", "ILE", "LEU", "LYS", "MET", "PHE", "PRO", "SER", 
-            "THR", "TRP", "TYR", "VAL", "SEC", "PYL", "ASX", "GLX", "UNK"
-        ]
-        clash = False
         new_ligand_cid = f"//{combined_mol[1][0].spec.chain_id}/{combined_mol[1][0].spec.res_no}"
+        data_info["clash_status"] = self.get_cid_for_clashing_amino_acids(chapi, mol, new_ligand_cid, 2, clash_test= True)
         nearby_residue_cids = self.get_cid_for_clashing_amino_acids(chapi, mol, new_ligand_cid, 3)
-        if nearby_residue_cids:
-            clash = True
-            clash_mol = chapi.copy_fragment_using_cid(mol, f"{new_ligand_cid}||{nearby_residue_cids}")
-            clash_mol_str = str(clash_mol)
-            clash_centre = chapi.get_molecule_centre(clash_mol)
-            clash_coords = [clash_centre.x(), clash_centre.y(), clash_centre.z()]
-            clash_diameter = chapi.get_molecule_diameter(clash_mol)
-            clash_evv_js = chapi.get_eigenvectors_and_eigenvalues(clash_mol, "/")
-            print(f"clash_evv_js: {clash_evv_js}")
-            clash_evv = json.loads(clash_evv_js)
-            clash_largest_ev = max(clash_evv['eigenvalues'])
-            clash_map_radius = 11 * math.sqrt(clash_largest_ev) / 27.0
+        clash_mol = chapi.copy_fragment_using_cid(mol, f"{new_ligand_cid}||{nearby_residue_cids}")
+        clash_mol_str = str(clash_mol)
+        clash_centre = chapi.get_molecule_centre(clash_mol)
+        clash_coords = [clash_centre.x(), clash_centre.y(), clash_centre.z()]
+        clash_diameter = chapi.get_molecule_diameter(clash_mol)
+        print(f"clash_diameter: {clash_diameter}")
+        clash_evv_js = chapi.get_eigenvectors_and_eigenvalues(clash_mol, "/")
+        print(f"clash_evv_js: {clash_evv_js}")
+        # clash_evv = json.loads(clash_evv_js)
+        # clash_largest_ev = max(clash_evv['eigenvalues'])
+        # clash_map_radius = 11 * math.sqrt(clash_largest_ev) / 27.0
 
 
 
         overlapping_residues = chapi.get_residues_near_residue(mol, new_ligand_cid, 1)
         for residue in overlapping_residues:
             residue_name = chapi.get_residue_name(mol, residue.chain_id, residue.res_no, residue.ins_code)
-            if residue_name not in amino_acids:
+            if residue_name not in self.amino_acids:
                 chapi.delete_residue_using_cid(mol, f"//{residue.chain_id}/{residue.res_no}")
 
         svg_string = chapi.get_svg_for_2d_ligand_environment_view(mol, new_ligand_cid, add_key = True)
-        with open(f"{self.thumbnail_path}/event_{event_id}/flev.svg", "w") as f:
+        flev_filename = "flev.svg"
+        with open(f"{self.thumbnail_path}/event_{event_id}/{flev_filename}", "w") as f:
             f.write(svg_string)
-
+        data_info["flev_thumbnail"] = flev_filename
 
         evv_js = chapi.get_eigenvectors_and_eigenvalues(ligand, ligand_cid)
         evv = json.loads(evv_js)
@@ -183,6 +209,7 @@ class Thumbnails():
         largest_ev = max(evv['eigenvalues'])
         map_radius = 11 * math.sqrt(largest_ev) / 27.0
         map_diameter = chapi.get_molecule_diameter(ligand)
+        print(f"map_diameter: {map_diameter}")
         # map_diameter = 2 * map_radius
         amp_deg = 50.0
         dist = 15
@@ -258,30 +285,34 @@ class Thumbnails():
                     "map_line_width": 0.01, "map_colour": [0, 0, 1]}
             }
 
+        clash_render_info = {
+            ligand_str : {"colour_mode": "COLOUR-BY-CHAIN-AND-DICTIONARY", 
+                        "bonds_width": 0.2, "atom_radius_to_bond_width_ratio": 1.3}, 
+            clash_mol_str : {"colour_mode": "COLOUR-BY-CHAIN-AND-DICTIONARY",
+                "bonds_width": 0.10, "atom_radius_to_bond_width_ratio": 1.2},
+            imol_event_map_str: {"style": "lines", "map_radius": map_radius,
+                                "map_line_width": 0.01, "map_colour": [1, 0.65, 0],
+                                "map_contour_level": contour_level}
+        }
+
+
 
         to_render = {
             "event_map" : {"map_render": event_render_info, "name": f"{self.thumbnail_path}/eventmap/{self.dtag}_eventmap"},
             "fofc" : {"map_render": fofc_render_info, "name": f"{self.thumbnail_path}/fofc/{self.dtag}_fofc"},
             "overlay_event_fofc" : {"map_render": event_fofc_render_info, "name": f"{self.thumbnail_path}/overlay_eventmap_fofc/{self.dtag}_overlay_eventmap_fofc"},
-            "mtz" : {"map_render": mtz_render_info, "name": f"{self.thumbnail_path}/mtz/{self.dtag}_mtz"}
+            "mtz" : {"map_render": mtz_render_info, "name": f"{self.thumbnail_path}/mtz/{self.dtag}_mtz"},
+            "clash" : {"map_render": clash_render_info, "name": f"{self.thumbnail_path}/clash/{self.dtag}_clash"}
         }
 
-        movies = ["eventmap", "fofc", "overlay_eventmap_fofc", "mtz"]
+        movies = ["eventmap", "fofc", "overlay_eventmap_fofc", "mtz", "clash"]
 
-        if clash:
-            clash_render_info = {
-                ligand_str : {"colour_mode": "COLOUR-BY-CHAIN-AND-DICTIONARY", 
-                            "bonds_width": 0.12, "atom_radius_to_bond_width_ratio": 1.3}, 
-                clash_mol_str : {"colour_mode": "COLOUR-BY-CHAIN-AND-DICTIONARY",
-                    "bonds_width": 0.10, "atom_radius_to_bond_width_ratio": 1.2},
-                imol_mtz_str: {"style": "lines", 
-                    "map_contour_level": mtz_contour, "map_radius": map_radius,
-                    "map_line_width": 0.01, "map_colour": [0, 0, 1]}
-            }
+        # if clash:
 
-            to_render["clash"] = {"map_render": clash_render_info, "name": f"{self.thumbnail_path}/clash/{self.dtag}_clash"}
 
-            movies.append("clash")
+        # to_render["clash"] = {"map_render": clash_render_info, "name": f"{self.thumbnail_path}/clash/{self.dtag}_clash"}
+
+        # movies.append("clash")
 
 
         for movie in movies:
@@ -308,8 +339,8 @@ class Thumbnails():
                 pos = [C[k] - d[k] * dist for k in range(3)]
                 render_info["molecules"] = data["map_render"]
                 render_info["output_file_stub"] = f"{data["name"]}_ligand_rock_{i:04d}"
-                if map == "clash":
-                    ortho_h = clash_diameter * 1.8
+                if map == "clash" and clash_diameter != -1:
+                    ortho_h = clash_diameter * 1.5
                     # render_info["centre"] = clash_coords
                 else:
                     ortho_h = map_diameter * 1.2
@@ -434,9 +465,11 @@ class Thumbnails():
                             wand.sequence.append(frame)
                             # frame.delay(0.5)
                         wand.type = "optimize"
-                        wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_event_{event_id}.gif")
+                        data_info[f"{movie}_gif"] = f"{movie}_event_{event_id}.gif"
+                        wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{data_info[f"{movie}_gif"]}")
 
-            os.rename(f"{self.thumbnail_path}/{movie}/{self.dtag}_{movie}_ligand_rock_0000.png", f"{self.thumbnail_path}/event_{event_id}/{self.dtag}_{movie}_event_{event_id}.png")
+            data_info[f"{movie}_thumbnail"] = f"{self.dtag}_{movie}_event_{event_id}.png"
+            os.rename(f"{self.thumbnail_path}/{movie}/{self.dtag}_{movie}_ligand_rock_0000.png", f"{self.thumbnail_path}/event_{event_id}/{data_info[f"{movie}_thumbnail"]}")
             if movie == "eventmap" or movie == "mtz":
                 filenames = sorted([f.name for f in os.scandir(f"{self.thumbnail_path}/{movie}") if f.is_file() 
                     and movie in f.name and "contour" in f.name and os.path.splitext(f.path)[1] == '.png'])
@@ -446,10 +479,14 @@ class Thumbnails():
                             wand.sequence.append(frame)
                             # frame.delay(0.5)
                         wand.type = "optimize"
-                        wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{movie}_contour_event_{event_id}.gif")
+                        data_info[f"{movie}_contour_gif"] = f"{movie}_contour_event_{event_id}.gif"
+                        wand.save(filename=f"{self.thumbnail_path}/event_{event_id}/{data_info[f"{movie}_contour_gif"]}")
 
             shutil.rmtree(f"{self.thumbnail_path}/{movie}")
         shutil.rmtree(f"{self.thumbnail_path}/scale_bar")
+
+        with open(f"{self.thumbnail_path}/event_{event_id}/thumbnail_info.json", "w") as f:
+            json.dump(data_info, f)
 
 
 
