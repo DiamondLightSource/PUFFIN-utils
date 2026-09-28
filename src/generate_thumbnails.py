@@ -72,6 +72,50 @@ class Thumbnails():
         else:
             return "||".join(l1)
 
+    def generate_scale_bar(self, step_value, fofc=False):
+        with Image(width= 80, height= 500, background= "white") as image:
+        
+            max_val = 3
+            value = step_value
+            proportion = value/max_val
+            top = 30
+            bottom = 490
+            dist = bottom - top
+            new_top = bottom - (proportion * dist)
+            print(f"proportion: {proportion}")
+            print(f"new_top: {new_top}")
+
+            left = 10
+            right = 20
+
+            ticks = [0, 1, 2, 3]
+            tick_length = 8
+            spacer = 5
+
+            with Drawing() as draw:
+                draw.fill_color = Color("transparent")
+                draw.stroke_color = Color("black")
+                draw.rectangle(left, top, right, bottom)
+
+                draw.fill_color = Color("black")
+                draw.stroke_color = Color("transparent")
+                draw.rectangle(left, new_top, right, bottom)
+
+                for tick in ticks:
+                    tick_top = bottom - ((tick/max_val) * dist)
+                    draw.line((right, tick_top), (right + tick_length, tick_top))
+                    draw.font_size = 20
+                    if fofc:
+                        draw.text((right + tick_length + spacer), int(tick_top), f"\u00B1 {tick} \u03C3")
+                    else:
+                        draw.text((right + tick_length + spacer), int(tick_top), f"{tick} \u03C3")
+
+                draw(image)
+            if fofc:
+                image.save(filename=f"{self.thumbnail_path}/scale_bar/fofc_bar.png")
+            else:
+                image.save(filename=f"{self.thumbnail_path}/scale_bar/scale_{step_value}.png")
+
     def generate_thumbnails(self, event_id):
         data_info = {
             "dtag": self.dtag,
@@ -89,7 +133,8 @@ class Thumbnails():
             "mtz_thumbnail": None,
             "mtz_contour_gif": None,
             "clash_gif": None,
-            "clash_thumbnail": None
+            "clash_thumbnail": None,
+            "clash_contour_gif": None
         }
 
         chapi = coot_headless_api.molecules_container_t(False)
@@ -317,6 +362,64 @@ class Thumbnails():
 
         for movie in movies:
             os.makedirs(f"{self.thumbnail_path}/{movie}", exist_ok= True)
+
+
+        contour_steps = np.concatenate([
+            np.arange(0.4, 3.01, 0.2),
+            np.arange(3.0, 0.39, -0.2)
+        ])
+        contour_steps = np.round(contour_steps, 1)
+
+        # generate scale bar images
+        os.makedirs(f"{self.thumbnail_path}/scale_bar", exist_ok=True)
+        for step in contour_steps:
+            print(f"step: {step}")
+
+            self.generate_scale_bar(step)
+
+        # generate scale bar for fofc map
+        self.generate_scale_bar(3, True)
+
+
+        theta = math.radians(amp_deg) * math.sin(2.0 * math.pi * 0 / N)
+        ct = math.cos(theta)
+        st = math.sin(theta)
+        d = [e0[k]*ct + e1xe0[k]*st for k in range(3)]        # rotate e0 about up=e1
+        pos = [C[k] - d[k] * dist for k in range(3)]
+        # event and mtz map contouring movie
+        for map_name in ["event_map", "mtz", "clash"]:
+            render_info["molecules"] = to_render[map_name]["map_render"]
+            if map_name == "clash" and clash_diameter != -1:
+                ortho_h = clash_diameter * 1.5
+            else:
+                ortho_h = map_diameter * 1.2
+            # render_info["centre"] = C
+            render_info["camera"] = {"position": pos, "direction": d, "up": e1, "height": ortho_h}
+            for i in range(len(contour_steps)):
+                print(f"map name: {map_name}")
+                print(f"sigma: {contour_steps[i]}")
+                if map_name == "event_map":
+                    event_render_info[imol_event_map_str]["map_contour_level"] = contour_steps[i] * rmsd_map / (1 - self.events_yaml[event_id]["Build"]["BDC"])
+                    print(f"contour level: {event_render_info[imol_event_map_str]["map_contour_level"]}")
+                elif map_name == "clash":
+                    clash_render_info[imol_event_map_str]["map_contour_level"] = contour_steps[i] * rmsd_map / (1 - self.events_yaml[event_id]["Build"]["BDC"])       
+                    print(f"contour level: {clash_render_info[imol_event_map_str]["map_contour_level"]}")
+                else:
+                    mtz_render_info[imol_mtz_str]["map_contour_level"] = contour_steps[i] * chapi.get_map_rmsd_approx(imol_mtz)
+                    print(f"contour level: {mtz_render_info[imol_mtz_str]["map_contour_level"]}")
+                render_info["output_file_stub"] = f"{to_render[map_name]["name"]}_contour_{i:04d}"
+                render_json = json.dumps(render_info)
+                chapi.ray_trace_image(render_json)
+
+                print(f"filename: {to_render[map_name]['name']}_contour_{i:04d}")
+                with Image(filename = f"{to_render[map_name]['name']}_contour_{i:04d}.png") as img1:
+                    with Image(filename = f"{self.thumbnail_path}/scale_bar/scale_{contour_steps[i]}.png") as img2:
+                        with img1 as combined:
+                            combined.sequence.append(img2)
+                            combined.smush()
+                            combined.save(filename = f"{to_render[map_name]["name"]}_contour_{i:04d}.png")
+
+
         for map, data in to_render.items():
             if map == "event_map":
                 mesh = chapi.get_map_contours_mesh(imol_event_map, C[0], C[1], C[2], map_radius, data["map_render"][imol_event_map_str]["map_contour_level"])
@@ -348,6 +451,28 @@ class Thumbnails():
                 render_info["camera"] = {"position": pos, "direction": d, "up": e1, "height": ortho_h}
                 render_json = json.dumps(render_info)
                 chapi.ray_trace_image(render_json)
+          
+
+
+                with Image(filename=f"{data["name"]}_ligand_rock_{i:04d}.png") as img1:
+                    if map == "event_map" or map == "clash":
+                        img2 = Image(filename= f"{self.thumbnail_path}/scale_bar/scale_2.0.png")
+                    elif map == "mtz": 
+                        img2 = Image(filename= f"{self.thumbnail_path}/scale_bar/scale_1.0.png")
+                    elif map == "fofc":
+                        img2 = Image(filename= f"{self.thumbnail_path}/scale_bar/fofc_bar.png")
+                    else:    
+                        img2 = Image(width= 80, height= 500, background= "white")
+                    with img2:
+                        if map == "overlay_event_fofc":
+                            with Drawing() as draw:
+                                draw.font_size = 12
+                                draw.text(5, 400, "Event: 2 \u03C3 \n(yellow)\n2FoFc: 1 \u03C3 \n(blue)\nFoFc: \u00B1 3 \u03C3 \n(red/green)")
+                                draw(img2)
+                        with img1 as combined:
+                            combined.sequence.append(img2)
+                            combined.smush()
+                            combined.save(filename=f"{data["name"]}_ligand_rock_{i:04d}.png")
                 if mesh_count < 500:
                     print("##################################")
                     print("entered triangles test")
@@ -361,86 +486,7 @@ class Thumbnails():
 
 
 
-        contour_steps = np.concatenate([
-            np.arange(0.4, 3.01, 0.2),
-            np.arange(3.0, 0.39, -0.2)
-        ])
-        contour_steps = np.round(contour_steps, 1)
 
-        # generate scale bar images
-        os.makedirs(f"{self.thumbnail_path}/scale_bar", exist_ok=True)
-        for step in contour_steps:
-            print(f"step: {step}")
-            with Image(width= 80, height= 500, background= "white") as image:
-
-                max_val = 3
-                value = step
-                proportion = value/max_val
-                top = 30
-                bottom = 490
-                dist = bottom - top
-                new_top = bottom - (proportion * dist)
-                print(f"proportion: {proportion}")
-                print(f"new_top: {new_top}")
-
-                left = 10
-                right = 20
-
-                ticks = [0, 1, 2, 3]
-                tick_length = 8
-                spacer = 5
-
-                with Drawing() as draw:
-                    draw.fill_color = Color("transparent")
-                    draw.stroke_color = Color("black")
-                    draw.rectangle(left, top, right, bottom)
-
-                    draw.fill_color = Color("black")
-                    draw.stroke_color = Color("transparent")
-                    draw.rectangle(left, new_top, right, bottom)
-
-                    for tick in ticks:
-                        tick_top = bottom - ((tick/max_val) * dist)
-                        draw.line((right, tick_top), (right + tick_length, tick_top))
-                        draw.font_size = 20
-                        draw.text((right + tick_length + spacer), int(tick_top), f"{tick} \u03C3")
-
-                    draw(image)
-
-                image.save(filename=f"{self.thumbnail_path}/scale_bar/scale_{step}.png")
-
-
-        theta = math.radians(amp_deg) * math.sin(2.0 * math.pi * 0 / N)
-        ct = math.cos(theta)
-        st = math.sin(theta)
-        d = [e0[k]*ct + e1xe0[k]*st for k in range(3)]        # rotate e0 about up=e1
-        pos = [C[k] - d[k] * dist for k in range(3)]
-        # event and mtz map contouring movie
-        for map_name in ["event_map", "mtz"]:
-            render_info["molecules"] = to_render[map_name]["map_render"]
-            ortho_h = map_diameter * 1.2
-            # render_info["centre"] = C
-            render_info["camera"] = {"position": pos, "direction": d, "up": e1, "height": ortho_h}
-            for i in range(len(contour_steps)):
-                print(f"map name: {map_name}")
-                print(f"sigma: {contour_steps[i]}")
-                if map_name == "event_map":
-                    event_render_info[imol_event_map_str]["map_contour_level"] = contour_steps[i] * rmsd_map / (1 - self.events_yaml[event_id]["Build"]["BDC"])
-                    print(f"contour level: {event_render_info[imol_event_map_str]["map_contour_level"]}")
-                else:
-                    mtz_render_info[imol_mtz_str]["map_contour_level"] = contour_steps[i] * chapi.get_map_rmsd_approx(imol_mtz)
-                    print(f"contour level: {mtz_render_info[imol_mtz_str]["map_contour_level"]}")
-                render_info["output_file_stub"] = f"{to_render[map_name]["name"]}_contour_{i:04d}"
-                render_json = json.dumps(render_info)
-                chapi.ray_trace_image(render_json)
-
-                print(f"filename: {to_render[map_name]['name']}_contour_{i:04d}")
-                with Image(filename = f"{to_render[map_name]['name']}_contour_{i:04d}.png") as img1:
-                    with Image(filename = f"{self.thumbnail_path}/scale_bar/scale_{contour_steps[i]}.png") as img2:
-                        with img1 as combined:
-                            combined.sequence.append(img2)
-                            combined.smush()
-                            combined.save(filename = f"{to_render[map_name]["name"]}_contour_{i:04d}.png")
 
 
 
@@ -470,7 +516,7 @@ class Thumbnails():
 
             data_info[f"{movie}_thumbnail"] = f"{self.dtag}_{movie}_event_{event_id}.png"
             os.rename(f"{self.thumbnail_path}/{movie}/{self.dtag}_{movie}_ligand_rock_0000.png", f"{self.thumbnail_path}/event_{event_id}/{data_info[f"{movie}_thumbnail"]}")
-            if movie == "eventmap" or movie == "mtz":
+            if movie == "eventmap" or movie == "mtz" or movie == "clash":
                 filenames = sorted([f.name for f in os.scandir(f"{self.thumbnail_path}/{movie}") if f.is_file() 
                     and movie in f.name and "contour" in f.name and os.path.splitext(f.path)[1] == '.png'])
                 with Image() as wand:
