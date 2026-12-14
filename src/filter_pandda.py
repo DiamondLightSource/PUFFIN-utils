@@ -158,6 +158,7 @@ def main():
     parser.add_argument('--dtags', nargs='+', type=str, help='List of datasets to filter on. Provide a space separated list of dtags (dataset ids).')
     parser.add_argument('--chains', nargs='+', type=str, help='List of chains to calculate residue distances. Provide a space separated list of chain ids.')
     parser.add_argument('--exclude', action="store_true", help='Excludes events meeting filtering criteria')
+    parser.add_argument('--siteID_sort', action="store_true", help='Sorts results first by siteID, not compatible with dtag sorting')
     # TODO: Make an option to provide a yaml of dataset: event_id so can provide more specific filtering if needed
 
 
@@ -173,6 +174,7 @@ def main():
     dtag_list = args.dtags
     chains = args.chains
     exclude = args.exclude
+    site_id_sort = args.siteID_sort
 
     args_info = {
         "pandda_path": pandda_path
@@ -233,11 +235,21 @@ def main():
 
     if sort_method:
         args_info["sort_method"] = sort_method
+        if sort_method == "dtag":
+            args_info["siteID_sorting"] = False
+        else:
+            args_info["siteID_sorting"] = site_id_sort #This is because of dtag sorting, a bit messy, TODO: tidy
     
     if sort_method == "event_score":
-        events_dataframe = events_dataframe.sort_values(by=["site_idx", "event_score"], ascending= [True, False])
+        if site_id_sort:
+            events_dataframe = events_dataframe.sort_values(by=["site_idx", "event_score"], ascending= [True, False])
+        else:
+            events_dataframe = events_dataframe.sort_values(by=["event_score"], ascending= [False])
     elif sort_method == "build_score":
-        events_dataframe = events_dataframe.sort_values(by=["site_idx", "build_score"], ascending= [True, False])
+        if site_id_sort:
+            events_dataframe = events_dataframe.sort_values(by=["site_idx", "build_score"], ascending= [True, False])
+        else:
+            events_dataframe = events_dataframe.sort_values(by=["build_score"], ascending= [False])
     elif sort_method == "dtag":
         events_dataframe = events_dataframe.sort_values(by=["dtag", "event_idx"], ascending=[True, True])
     
